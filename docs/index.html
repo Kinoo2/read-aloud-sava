@@ -37,6 +37,7 @@ button:disabled{opacity:.4;cursor:default}
 label.chk{display:inline-flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
 label.chk input{width:20px;height:20px;accent-color:var(--ink)}
 .spacer{flex:1}
+.micnote{display:inline-flex;align-items:center;min-height:44px;color:var(--ink)}.micnote[hidden]{display:none}
 .legend{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:14px;color:var(--mute);margin-bottom:6px}
 .key{display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
 .key[hidden]{display:none}
@@ -90,6 +91,7 @@ footer a,.lede a{color:inherit}
     <button id="sample" disabled>Sample clip</button>
     <label class="btn" id="openbtn" tabindex="0">Open audio file…<input id="file" type="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.webm"></label>
     <button id="mic" class="rec" hidden disabled>● Live mic</button>
+    <a id="micnote" class="micnote" hidden href="https://kinoo2.github.io/read-aloud-sava/">Live mic: open the hosted page ↗</a>
     <span class="spacer"></span>
     <select id="zoom" aria-label="Time window">
       <option value="fit">Whole clip</option><option value="20">20 s window</option><option value="10">10 s window</option><option value="5">5 s window</option>
@@ -299,7 +301,7 @@ async function analyse(pcm, name) {
 // ---------- live microphone (only where the page is allowed one) ----------
 let live = null;
 const micOK = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && (document.featurePolicy ? document.featurePolicy.allowsFeature('microphone') : window.self === window.top);
-$('#mic').hidden = !micOK;
+$('#mic').hidden = !micOK; $('#micnote').hidden = micOK;
 async function startLive() {
   stopPlay(); const my = ++token;
   let media;
