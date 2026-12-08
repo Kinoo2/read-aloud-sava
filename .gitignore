@@ -1,0 +1,6 @@
+venv/
+build/
+*.onnx
+*.bin
+__pycache__/
+.DS_Store

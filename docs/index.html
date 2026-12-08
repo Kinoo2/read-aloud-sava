@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAVA in the browser</title>
+<meta name="claude:search" content="A browser demo of Inworld's SAVA voice-activity and end-of-turn model, running locally with ONNX Runtime Web. Load an audio file or the sample clip and see the speech probability and end-of-turn probability traced over time above the waveform, with the turns a reference policy would cut. Works like a VAD visualizer or chart recorder for speech.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+/* VOICE: a lab instrument, precise and calm; it reports, it doesn't sell.
+   IDEA: a chart recorder: two pens trace P(speech) and P(end of turn) over the sound.
+   PICTURE: the strip chart itself: turn rail, two probability traces, waveform strip.
+   COLOUR and TYPE: Swiss timetable: white/black, signal red for record; validated blue and orange pens; Archivo.
+   LAYOUT: thick top rule, modest title, chart full width, hanging numerals, then turns and policy. */
+:root{color-scheme:light dark;--bg:#fff;--ink:#111;--mute:#5f5f5f;--rule:#e3e3e3;--wave:#cdcdcd;--panel:#f6f6f6;
+  --red:#e4002b;--s1:#257de0;--s2:#f47230;--seg:#1a1a1a;--segtx:#fff}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme=light])){color-scheme:dark;--bg:#0e0e0e;--ink:#f2f2f2;--mute:#a3a3a3;--rule:#2a2a2a;--wave:#3d3d3d;--panel:#171717;--red:#ff4d5e;--s1:#338ced;--s2:#e76624;--seg:#e9e9e9;--segtx:#111}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0e0e0e;--ink:#f2f2f2;--mute:#a3a3a3;--rule:#2a2a2a;--wave:#3d3d3d;--panel:#171717;--red:#ff4d5e;--s1:#338ced;--s2:#e76624;--seg:#e9e9e9;--segtx:#111}
+:root[data-theme=light]{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px);max-width:1340px;margin:0 auto}
+header.band{border-top:10px solid var(--ink);padding-bottom:12px}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;font-weight:800;font-stretch:112%;margin:0 0 8px;text-wrap:balance}
+.lede{margin:0;color:var(--mute);max-width:68ch}
+h2{font-size:21px;font-stretch:112%;font-weight:750;margin:0 0 10px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0 12px}
+button,.btn,select{font:inherit;font-size:16px;min-height:44px;padding:0 16px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);border-radius:4px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button.primary{background:var(--ink);color:var(--bg)}
+button.rec{border-color:var(--red);color:var(--red)}button.rec.on{background:var(--red);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+:is(button,select,input,.btn):focus-visible{outline:3px solid var(--s1);outline-offset:2px}
+.btn{position:relative}.btn input{position:absolute;width:1px;height:1px;opacity:0}
+label.chk{display:inline-flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
+label.chk input{width:20px;height:20px;accent-color:var(--ink)}
+.spacer{flex:1}
+.legend{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:14px;color:var(--mute);margin-bottom:6px}
+.key{display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.key[hidden]{display:none}
+.key i{display:inline-block;width:22px;height:3px;border-radius:2px}
+.key small{color:var(--mute);font-size:13px}
+.fig{position:relative;height:clamp(330px,54vh,540px);border-top:1.5px solid var(--ink);border-bottom:1px solid var(--rule);touch-action:pan-y}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+#msg{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:10px;padding:20px;background:color-mix(in srgb,var(--bg) 88%,transparent)}
+#msg[hidden]{display:none}
+#msg b{font-size:21px;font-stretch:112%}
+.prog{width:min(360px,70vw);height:6px;background:var(--rule);border-radius:3px;overflow:hidden;margin:auto}
+.prog i{display:block;height:100%;width:0;background:var(--ink);transition:width .2s}
+#tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--rule);box-shadow:0 4px 16px rgb(0 0 0/.12);border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.45;white-space:nowrap;font-variant-numeric:tabular-nums}
+#tip[hidden]{display:none}
+#tip i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.drop{outline:3px dashed var(--s1);outline-offset:-3px}
+.read{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:16px;align-items:end;padding-top:14px}
+.read div span{display:block;font-size:14px;color:var(--mute)}
+.read div b{display:block;font-size:clamp(32px,4.6vw,52px);line-height:1;font-weight:800;font-stretch:112%;font-variant-numeric:tabular-nums}
+.read .sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+#stats{font-size:14px;color:var(--mute);align-self:end}
+.cols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);border-top:1.5px solid var(--ink);padding-top:22px}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 8px 8px 0;border-bottom:1px solid var(--rule)}
+th{font-weight:600;color:var(--mute);font-size:14px}
+td.n,th.n{text-align:right;white-space:nowrap}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
+.pill{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;border:1px solid var(--mute);white-space:nowrap}
+.pill.k{background:var(--seg);color:var(--segtx);border-color:var(--seg)}
+.empty{color:var(--mute);padding:14px 0}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) 4.5em;gap:2px 12px;align-items:center;margin-bottom:10px}
+.ctl label{font-size:15px}.ctl output{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.ctl input{grid-column:1/-1;width:100%;height:28px;accent-color:var(--ink)}
+.notes{font-size:15px;color:var(--mute);padding-left:18px;margin:14px 0 0}.notes li{margin-bottom:6px}
+.notes b{color:var(--ink);font-weight:600}
+footer{font-size:14px;color:var(--mute);border-top:1px solid var(--rule)}
+footer a,.lede a{color:inherit}
+.scroll{overflow-x:auto}
+#note{font-size:14px;color:var(--mute)}
+@media(max-width:760px){.read{grid-template-columns:repeat(3,minmax(0,1fr))}#stats{grid-column:1/-1}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.legend .key small{display:none}.read div b{font-size:30px}table{font-size:13px}}
+@media (prefers-reduced-motion:reduce){.prog i{transition:none}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>SAVA, running in your browser</h1>
+  <p class="lede">Inworld's <a href="https://huggingface.co/inworld/sava">SAVA</a> model, frame by frame, on your own machine. Every 40&nbsp;ms of 16&nbsp;kHz audio it gives two probabilities: is this speech, and has the speaker's turn ended. Nothing you load leaves the page.</p>
+  <div class="bar">
+    <button id="play" class="primary" disabled aria-label="Play">▶ Play</button>
+    <button id="sample" disabled>Sample clip</button>
+    <label class="btn" id="openbtn" tabindex="0">Open audio file…<input id="file" type="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.webm"></label>
+    <button id="mic" class="rec" hidden disabled>● Live mic</button>
+    <span class="spacer"></span>
+    <select id="zoom" aria-label="Time window">
+      <option value="fit">Whole clip</option><option value="20">20 s window</option><option value="10">10 s window</option><option value="5">5 s window</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="hz"> Turn forecasts</label>
+  </div>
+  <div class="legend" aria-hidden="true">
+    <span class="key"><i style="background:var(--s1)"></i>P(speech) <small>lookahead verdict, placed on the frame it judges</small></span>
+    <span class="key"><i style="background:var(--s2)"></i>P(end of turn) <small>on time, no lookahead</small></span>
+    <span class="key" id="hzkey" hidden><i style="background:var(--s2);opacity:.45"></i>+200, +400, +800 ms forecasts</span>
+    <span class="key"><i style="background:var(--seg);height:10px;width:16px"></i>Turns cut by the reference policy</span>
+  </div>
+  <div class="fig" id="fig">
+    <canvas id="cv" role="img" aria-label="Speech and end-of-turn probability over time, with the audio waveform below"></canvas>
+    <div id="tip" hidden></div>
+    <div id="msg"><b id="msgt">Loading SAVA…</b><div class="prog"><i id="progi"></i></div><span id="msgs">Model weights and runtime, about 70 MB to download.</span></div>
+  </div>
+  <div class="read" aria-live="off">
+    <div><span id="tlabel">Playhead</span><b id="rt">0.00 s</b></div>
+    <div><span><i class="sw" style="background:var(--s1)"></i>P(speech)</span><b id="rs">–</b></div>
+    <div><span><i class="sw" style="background:var(--s2)"></i>P(end of turn)</span><b id="ru">–</b></div>
+    <div id="stats">No clip yet.</div>
+  </div>
+</header>
+
+<section class="band">
+  <div class="cols">
+    <div>
+      <h2 id="turnsh">Turns</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>#</th><th class="n">Start</th><th class="n">End</th><th class="n">Speech</th><th>Closed by</th><th>Kept</th></tr></thead>
+        <tbody id="turns"></tbody>
+      </table></div>
+      <div class="bar"><button id="copy" disabled>Copy per-frame CSV</button><span id="note"></span></div>
+    </div>
+    <div>
+      <h2>Reference turn policy</h2>
+      <div class="ctl"><label for="ps">Speech threshold</label><output id="pso">0.50</output><input id="ps" type="range" min="0.05" max="0.95" step="0.05" value="0.5"></div>
+      <div class="ctl"><label for="pt">End-of-turn threshold</label><output id="pto">0.90</output><input id="pt" type="range" min="0.05" max="0.99" step="0.01" value="0.9"></div>
+      <div class="ctl"><label for="pm">Close after silence of</label><output id="pmo">1.6 s</output><input id="pm" type="range" min="400" max="4000" step="200" value="1600"></div>
+      <ul class="notes">
+        <li>A turn opens on the first frame judged speech, with 800&nbsp;ms of pre-roll, and closes when <b>P(end of turn)</b> crosses its threshold once speech stops, or after the silence limit.</li>
+        <li>Turns under 400&nbsp;ms of speech (200&nbsp;ms above 0.9) are kept as <b>dropped</b>, drawn hollow.</li>
+        <li>The speech verdict arrives 120&nbsp;ms after its audio; the graph shifts it back onto its frame. This mirrors <code>sava.segment</code> in the SAVA repo.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+<footer class="band">SAVA by Inworld AI, Apache-2.0: <a href="https://github.com/inworld-ai/sava">github.com/inworld-ai/sava</a>. The released bf16 weights are widened to fp32 in the page, so outputs match the PyTorch reference. Runs on ONNX Runtime Web 1.31.1 (WebAssembly, loaded from jsDelivr). Sample clip: SAVA's test fixture, speech mixed into a public-domain street recording.</footer>
+
+<script type="module">
+{
+const $ = s => document.querySelector(s);
+const SR = 16000, FRAME = 640, LAG = 3, FS = 0.04, BLK = 32;
+// ONNX Runtime Web comes from jsDelivr; local copies are the fallback when the page is served from this folder offline.
+const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const ORT_JS = [ORT_CDN + 'ort.wasm.bundle.min.mjs', './ort.wasm.bundle.min.js'];
+// The artifact host serves only web file types, so the ONNX graph and the bf16 weights ship as base64 text.
+const FILES = [[[ORT_CDN + 'ort-wasm-simd-threaded.wasm', './ort-wasm-simd-threaded.wasm'], 14848852],
+  [['sava_step.onnx.b64.txt'], 1192676, true], [['sava.weights.bf16.0.b64.txt'], 22675712, true],
+  [['sava.weights.bf16.1.b64.txt'], 22675712, true], [['sava.weights.bf16.2.b64.txt'], 22675628, true]];
+const unb64 = bytes => { const t = new TextDecoder().decode(bytes).trim(); if (Uint8Array.fromBase64) return Uint8Array.fromBase64(t);
+  const bin = atob(t), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
+const STATE = [['frontend', [1, 240]], ['mixer_tail', [1, 1, 513]],
+  ...[0, 1, 2].flatMap(i => [[`t${i}_conv`, [1, 3, 1280]], [`t${i}_ssm`, [1, 16, 64, 128]]]),
+  ...['t3', 'vad', 'turn'].flatMap(p => [[`${p}_k`, [1, 512, 2, 64]], [`${p}_v`, [1, 512, 2, 64]]])];
+const sig = x => 1 / (1 + Math.exp(-x));
+const fmt = (t, d = 2) => t >= 60 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(d).padStart(d ? 3 + d : 2, '0')}` : `${t.toFixed(d)} s`;
+let ort, session;
+
+// ---------- results: one row per model step ----------
+const R = { la: new Float32Array(0), tu: new Float32Array(0), n: 0 };
+function resetResults(cap) { R.la = new Float32Array(cap); R.tu = new Float32Array(cap * 4); R.n = 0; }
+function pushResult(la, tu) {
+  if (R.n >= R.la.length) { const la2 = new Float32Array(R.la.length * 2 + 256), tu2 = new Float32Array(la2.length * 4); la2.set(R.la); tu2.set(R.tu); R.la = la2; R.tu = tu2; }
+  R.la[R.n] = sig(la); for (let k = 0; k < 4; k++) R.tu[R.n * 4 + k] = sig(tu[k]); R.n++;
+}
+// clip: audio at 16 kHz; frames = real 40 ms frames
+const clip = { peak: 1e-4, pcm: new Float32Array(0), len: 0, frames: 0, live: false, done: false, name: '', mn: new Float32Array(0), mx: new Float32Array(0), buf: null };
+const speechFrames = () => Math.max(0, Math.min(clip.frames, R.n - LAG));
+const turnFrames = () => Math.min(clip.frames, R.n);
+const speechAt = f => f >= 0 && f < speechFrames() ? R.la[f + LAG] : NaN;
+const turnAt = (f, k = 0) => f >= 0 && f < turnFrames() ? R.tu[f * 4 + k] : NaN;
+
+function envFrom(start) { // min/max per 32-sample block, for the waveform strip
+  const nb = Math.ceil(clip.len / BLK);
+  if (clip.mn.length < nb) { const a = new Float32Array(Math.max(nb, clip.mn.length * 2)), b = new Float32Array(a.length); a.set(clip.mn); b.set(clip.mx); clip.mn = a; clip.mx = b; }
+  for (let b = Math.floor(start / BLK); b < nb; b++) {
+    let lo = 0, hi = 0; const e = Math.min(clip.len, (b + 1) * BLK);
+    for (let i = b * BLK; i < e; i++) { const v = clip.pcm[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    clip.mn[b] = lo; clip.mx[b] = hi; clip.peak = Math.max(clip.peak, -lo, hi);
+  }
+}
+
+// ---------- the model, one 40 ms frame per call ----------
+class Stream {
+  reset() {
+    this.t = 0; this.feeds = { prev_speech: new ort.Tensor('float32', new Float32Array(1), [1]) };
+    for (const [n, sh] of STATE) this.feeds[n] = new ort.Tensor('float32', new Float32Array(sh.reduce((a, b) => a * b)), sh);
+  }
+  async step(frame) {
+    const f = this.feeds;
+    f.pcm = new ort.Tensor('float32', frame, [1, FRAME]);
+    f.t = new ort.Tensor('int64', BigInt64Array.of(BigInt(this.t)), []);
+    const o = await session.run(f);
+    for (const [n] of STATE) f[n] = o[n + '_out'];
+    f.prev_speech = o.prev_speech_out; this.t++;
+    pushResult(o.lookahead.data[0], o.turn.data);
+  }
+}
+const stream = new Stream();
+
+async function fetchAll(onBytes) {
+  return Promise.all(FILES.map(async ([urls, size, b64]) => {
+    let err;
+    for (const name of urls) {
+      let at = 0;
+      try {
+        const r = await fetch(name); if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+        const out = new Uint8Array(size), rd = r.body.getReader();
+        for (;;) { const { done, value } = await rd.read(); if (done) break;
+          if (at + value.length > out.length) throw new Error(`${name} is larger than expected`);
+          out.set(value, at); at += value.length; onBytes(value.length); }
+        if (at !== size) throw new Error(`${name}: got ${at} of ${size} bytes`);
+        return b64 ? unb64(out) : out;
+      } catch (e) { onBytes(-at); err = e; }
+    }
+    throw err;
+  }));
+}
+async function boot() {
+  const total = FILES.reduce((a, f) => a + f[1], 0); let got = 0;
+  const bar = $('#progi'), sub = $('#msgs');
+  try {
+    for (const u of ORT_JS) { try { ort = await import(u); break; } catch (e) { console.warn('ONNX Runtime not loaded from', u, e); } }
+    if (!ort) throw new Error('ONNX Runtime Web could not be loaded.');
+    const [wasm, onnx, ...parts] = await fetchAll(n => { got += n; bar.style.width = (100 * got / total).toFixed(1) + '%'; sub.textContent = `${(got / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB`; });
+    showMsg('Starting the model…', 'Widening bf16 weights to fp32 and building the session.');
+    await new Promise(r => setTimeout(r, 30));
+    const wide = new Uint32Array(parts.reduce((a, p) => a + p.length, 0) / 2);
+    let o = 0; for (const p of parts) { const h = new Uint16Array(p.buffer, p.byteOffset, p.length / 2); for (let i = 0; i < h.length; i++) wide[o + i] = h[i] << 16; o += h.length; }
+    ort.env.wasm.wasmBinary = wasm.buffer; ort.env.wasm.numThreads = 1;
+    session = await ort.InferenceSession.create(onnx, { executionProviders: ['wasm'], graphOptimizationLevel: 'all', externalData: [{ path: 'sava.weights', data: new Uint8Array(wide.buffer) }] });
+    for (const b of ['#sample', '#mic']) $(b).disabled = false;
+    await useSample();
+  } catch (e) { showMsg('The model could not start', String(e && e.message || e)); console.error(e); }
+}
+function showMsg(t, s, pct) { $('#msg').hidden = false; $('#msgt').textContent = t; $('#msgs').textContent = s; $('.prog').hidden = pct == null; if (pct != null) $('#progi').style.width = pct + '%'; }
+
+// ---------- audio in ----------
+function parseWav(buf) { // exact path for 16 kHz PCM16 / float WAV
+  const dv = new DataView(buf), str = (p, n) => String.fromCharCode(...new Uint8Array(buf, p, n));
+  if (buf.byteLength < 44 || str(0, 4) !== 'RIFF' || str(8, 4) !== 'WAVE') return null;
+  let p = 12, fmt = null;
+  while (p + 8 <= buf.byteLength) {
+    const id = str(p, 4), sz = dv.getUint32(p + 4, true);
+    if (id === 'fmt ') { fmt = { tag: dv.getUint16(p + 8, true), ch: dv.getUint16(p + 10, true), sr: dv.getUint32(p + 12, true), bits: dv.getUint16(p + 22, true) }; if (fmt.tag === 0xFFFE) fmt.tag = dv.getUint16(p + 32, true); }
+    else if (id === 'data' && fmt) {
+      if (fmt.sr !== SR || !((fmt.tag === 1 && fmt.bits === 16) || (fmt.tag === 3 && fmt.bits === 32))) return null;
+      const bps = fmt.bits / 8, n = Math.floor(Math.min(sz, buf.byteLength - p - 8) / (bps * fmt.ch)), out = new Float32Array(n);
+      for (let i = 0, q = p + 8; i < n; i++) { let s = 0; for (let c = 0; c < fmt.ch; c++, q += bps) s += fmt.tag === 1 ? dv.getInt16(q, true) / 32768 : dv.getFloat32(q, true); out[i] = s / fmt.ch; }
+      return out;
+    }
+    p += 8 + sz + (sz & 1);
+  }
+  return null;
+}
+async function decode(buf) {
+  const w = parseWav(buf); if (w) return w;
+  const ab = await new OfflineAudioContext(1, 1, SR).decodeAudioData(buf.slice(0)); // resampled to 16 kHz
+  const out = new Float32Array(ab.length);
+  for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < out.length; i++) out[i] += d[i] / ab.numberOfChannels; }
+  return out;
+}
+async function useSample() {
+  showMsg('Loading the sample clip…', '23 s of speech over street noise.');
+  const r = await fetch('sample-speech.wav'); await analyse(await decode(await r.arrayBuffer()), 'Sample clip');
+}
+async function openFile(file) {
+  if (!file || !session) return;
+  $('#stats').textContent = `Decoding ${file.name}…`;
+  let pcm; try { pcm = await decode(await file.arrayBuffer()); }
+  catch (e) { $('#stats').textContent = `${file.name} could not be decoded (${e.message || e}). Try WAV, MP3, M4A, OGG or FLAC.`; return; }
+  if (!pcm.length) { $('#stats').textContent = `${file.name} holds no audio.`; return; }
+  await analyse(pcm, file.name);
+}
+
+// ---------- whole-clip analysis, streamed frame by frame ----------
+let token = 0, perf = null;
+async function analyse(pcm, name) {
+  stopPlay(); await stopLive(true); const my = ++token;
+  Object.assign(clip, { pcm, len: pcm.length, frames: Math.ceil(pcm.length / FRAME), live: false, done: false, name, buf: null, peak: 1e-4, mn: new Float32Array(0), mx: new Float32Array(0) });
+  envFrom(0); resetResults(clip.frames + LAG); stream.reset(); playOff = 0; viewStart = 0;
+  $('#msg').hidden = true; setButtons(); const steps = clip.frames + LAG;
+  const padded = new Float32Array(steps * FRAME); padded.set(pcm);
+  const t0 = performance.now(); let tick = t0;
+  for (let s = 0; s < steps; s++) {
+    if (my !== token) return;
+    await stream.step(padded.slice(s * FRAME, (s + 1) * FRAME));
+    if (performance.now() - tick > 60) { $('#stats').textContent = `Analysing ${name}: ${Math.round(100 * s / steps)}%`; draw(); await new Promise(r => setTimeout(r, 0)); tick = performance.now(); }
+  }
+  clip.done = true; const ms = performance.now() - t0;
+  perf = { ms: ms / steps, rt: (clip.len / SR * 1000) / ms };
+  updateAll();
+}
+
+// ---------- live microphone (only where the page is allowed one) ----------
+let live = null;
+const micOK = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && (document.featurePolicy ? document.featurePolicy.allowsFeature('microphone') : window.self === window.top);
+$('#mic').hidden = !micOK;
+async function startLive() {
+  stopPlay(); const my = ++token;
+  let media;
+  try { media = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch (e) { $('#stats').textContent = `Microphone unavailable: ${e.message || e}`; return; }
+  let ac; try { ac = new AudioContext({ sampleRate: SR }); } catch { ac = new AudioContext(); }
+  let src; try { src = ac.createMediaStreamSource(media); } catch { await ac.close(); ac = new AudioContext(); src = ac.createMediaStreamSource(media); }
+  const code = `registerProcessor('tap',class extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}})`;
+  await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  const tap = new AudioWorkletNode(ac, 'tap'), mute = ac.createGain(); mute.gain.value = 0;
+  src.connect(tap); tap.connect(mute); mute.connect(ac.destination);
+  Object.assign(clip, { pcm: new Float32Array(SR * 30), len: 0, frames: 0, live: true, done: false, name: 'Live microphone', buf: null, peak: 1e-4, mn: new Float32Array(0), mx: new Float32Array(0) });
+  resetResults(1024); stream.reset(); perf = null; $('#msg').hidden = true;
+  const ratio = ac.sampleRate / SR; let phase = 0, acc = 0, cnt = 0;
+  live = { ac, media, my, tap, p: null, busy: false };
+  tap.port.onmessage = e => {
+    const d = e.data, start = clip.len;
+    for (let i = 0; i < d.length; i++) { // box-filter decimation to 16 kHz
+      if (ratio === 1) { append(d[i]); continue; }
+      acc += d[i]; cnt++; phase += 1; if (phase >= ratio) { phase -= ratio; append(acc / cnt); acc = 0; cnt = 0; }
+    }
+    envFrom(start); pump();
+  };
+  setButtons(); loop();
+}
+function append(v) { if (clip.len >= clip.pcm.length) { const a = new Float32Array(clip.pcm.length * 2); a.set(clip.pcm); clip.pcm = a; } clip.pcm[clip.len++] = v; }
+function pump() {
+  const l = live; if (!l || l.busy) return; l.busy = true;
+  l.p = (async () => {
+    try {
+      while (live === l && l.my === token && (R.n + 1) * FRAME <= clip.len) {
+        const s = R.n; await stream.step(clip.pcm.slice(s * FRAME, (s + 1) * FRAME)); clip.frames = R.n;
+        if (R.n % 25 === 0) updateAll();
+      }
+    } finally { l.busy = false; }
+  })();
+}
+async function stopLive(silent) {
+  if (!live) return; const l = live; live = null; l.tap.port.onmessage = null;
+  l.media.getTracks().forEach(t => t.stop()); await l.ac.close().catch(() => {});
+  if (l.p) await l.p;
+  if (silent) return;
+  while ((R.n + 1) * FRAME <= clip.len) await stream.step(clip.pcm.slice(R.n * FRAME, (R.n + 1) * FRAME));
+  const s = R.n, rest = clip.len - s * FRAME;
+  if (rest > 0) { const f = new Float32Array(FRAME); f.set(clip.pcm.subarray(s * FRAME, clip.len)); await stream.step(f); }
+  clip.frames = R.n; for (let i = 0; i < LAG; i++) await stream.step(new Float32Array(FRAME));
+  clip.pcm = clip.pcm.slice(0, clip.len); clip.live = false; clip.done = true; viewStart = 0; updateAll();
+}
+
+// ---------- reference turn policy (port of sava.segmenter) ----------
+const policy = { speech: 0.5, turn: 0.9, preRoll: 800, minCheck: 0, maxSilence: 1600, minSpeech: 400, minConf: 200, conf: 0.9 };
+let segKey = '', segs = { turns: [], open: null };
+function segment() {
+  const n = speechFrames(), key = `${n}|${R.n}|${JSON.stringify(policy)}|${token}`;
+  if (key === segKey) return segs;
+  const P = policy, out = [], pre = Math.round(P.preRoll / 40);
+  let start = null, sms = 0, cms = 0, pause = 0, last = -1;
+  const close = (end, reason) => { out.push({ start, end, sms, reason, kept: sms >= P.minSpeech || cms >= P.minConf }); start = null; };
+  for (let f = 0; f < n; f++) {
+    const s = f + LAG, sp = R.la[s], tp = R.tu[s * 4], is = sp >= P.speech; last = f;
+    if (start === null) { if (!is) continue; start = Math.max(0, f - pre); sms = cms = 0; pause = 0; }
+    if (is) { pause = 0; sms += 40; if (sp >= P.conf) cms += 40; continue; }
+    pause++; const pm = pause * 40;
+    if (pm >= P.maxSilence) { close(s + 1, 'silence'); continue; }
+    if (pm >= P.minCheck && tp >= P.turn) close(s + 1, 'turn');
+  }
+  let open = null;
+  if (start !== null) { if (clip.done) close(last + 1, 'end'); else open = { start, sms }; }
+  segKey = key; segs = { turns: out, open }; return segs;
+}
+const REASON = { turn: 'model: turn ended', silence: 'silence limit', end: 'end of clip' };
+
+// ---------- playback ----------
+let actx = null, node = null, playing = false, playT0 = 0, playOff = 0;
+const dur = () => clip.len / SR;
+const playhead = () => playing ? Math.min(dur(), actx.currentTime - playT0) : playOff;
+async function play() {
+  if (!clip.len || clip.live) return;
+  try {
+    actx = actx || new AudioContext(); await actx.resume();
+    if (!clip.buf) { clip.buf = actx.createBuffer(1, clip.len, SR); clip.buf.copyToChannel(clip.pcm.subarray(0, clip.len), 0); }
+    if (playOff >= dur() - 0.05) playOff = 0;
+    const n = actx.createBufferSource(); n.buffer = clip.buf; n.connect(actx.destination);
+    n.onended = () => { if (node === n) { playOff = playhead(); playing = false; node = null; setButtons(); draw(); } };
+    n.start(0, playOff); node = n; playT0 = actx.currentTime - playOff; playing = true; setButtons(); loop();
+  } catch (e) { $('#stats').textContent = `Playback was refused: ${e.message || e}`; }
+}
+function stopPlay() { if (!playing) return; playOff = playhead(); playing = false; const n = node; node = null; try { n.stop(); } catch {} setButtons(); }
+function seek(t) { t = Math.max(0, Math.min(dur(), t)); const was = playing; stopPlay(); playOff = t; if (was) play(); else draw(); }
+let raf = 0;
+function loop() { cancelAnimationFrame(raf); if (!playing && !live) return; follow(); draw(); raf = requestAnimationFrame(loop); }
+
+// ---------- view ----------
+let zoom = 'fit', viewStart = 0, hover = null, showHz = false;
+function view() {
+  const d = Math.max(dur(), FS);
+  if (clip.live) { const span = zoom === 'fit' ? 15 : +zoom, end = Math.max(d, span); return [end - span, end]; }
+  if (zoom === 'fit' || +zoom >= d) return [0, d];
+  const span = +zoom; viewStart = Math.max(0, Math.min(d - span, viewStart)); return [viewStart, viewStart + span];
+}
+function follow() {
+  if (!playing || zoom === 'fit') return; const [a, b] = view(), t = playhead(), span = b - a;
+  if (t > a + span * 0.85 || t < a) viewStart = t - span * 0.15;
+}
+
+// ---------- drawing ----------
+const fig = $('#fig'), cv = $('#cv'), ctx = cv.getContext('2d');
+let geo = null;
+function draw() {
+  const W = fig.clientWidth, H = fig.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const cs = getComputedStyle(document.documentElement), C = k => cs.getPropertyValue('--' + k).trim();
+  const small = W < 520, L = small ? 30 : 40, Rp = 10, segY = 6, top = 50, axisH = 24;
+  const waveH = Math.max(46, Math.round(H * 0.17)), bot = H - axisH - waveH - 14, wTop = bot + 14, wBot = H - axisH;
+  const [v0, v1] = view(), pw = W - L - Rp, x = t => L + (t - v0) / (v1 - v0) * pw, y = p => bot - p * (bot - top);
+  geo = { L, pw, v0, v1, top, bot, x, y };
+  ctx.font = '12px Archivo, system-ui, sans-serif'; ctx.textBaseline = 'middle';
+  // grid and thresholds
+  ctx.lineWidth = 1; ctx.strokeStyle = C('rule'); ctx.fillStyle = C('mute'); ctx.textAlign = 'right';
+  for (const p of [0, 0.5, 1]) { ctx.beginPath(); ctx.moveTo(L, Math.round(y(p)) + .5); ctx.lineTo(W - Rp, Math.round(y(p)) + .5); ctx.stroke(); ctx.fillText(p === 0.5 ? '.5' : String(p), L - 8, y(p)); }
+  ctx.save(); ctx.globalAlpha = .55;
+  for (const [p, c] of [[policy.speech, 's1'], [policy.turn, 's2']]) { ctx.strokeStyle = C(c); ctx.beginPath(); ctx.moveTo(L, Math.round(y(p)) + .5); ctx.lineTo(W - Rp, Math.round(y(p)) + .5); ctx.stroke(); }
+  ctx.restore();
+  if (!small) { ctx.fillStyle = C('mute'); ctx.textAlign = 'right'; ctx.fillText(`turn threshold ${policy.turn.toFixed(2)}`, W - Rp - 4, y(policy.turn) - 9); ctx.fillText(`speech threshold ${policy.speech.toFixed(2)}`, W - Rp - 4, y(policy.speech) - 9); }
+  // time axis
+  const span = v1 - v0, steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200];
+  const st = steps.find(s => s / span * pw >= (small ? 64 : 90)) || 1800;
+  ctx.textAlign = 'center'; ctx.fillStyle = C('mute');
+  for (let t = Math.ceil(v0 / st) * st; t <= v1 + 1e-9; t += st) { const X = x(t); ctx.fillText(fmt(t, st < 1 ? 1 : 0).replace('.0 s', ' s'), Math.min(W - 18, Math.max(L + 10, X)), H - axisH / 2); ctx.fillRect(Math.round(X), wBot, 1, 4); }
+  ctx.save(); ctx.beginPath(); ctx.rect(L, 0, pw, H); ctx.clip();
+  // waveform
+  const mid = (wTop + wBot) / 2, half = (wBot - wTop) / 2; ctx.fillStyle = C('wave');
+  const nb = Math.ceil(clip.len / BLK);
+  if (nb) { const g = Math.min(1 / clip.peak, 8);
+    for (let px = 0; px < pw; px++) { const b0 = Math.max(0, Math.floor((v0 + px / pw * span) * SR / BLK)), b1 = Math.min(nb, Math.max(b0 + 1, Math.floor((v0 + (px + 1) / pw * span) * SR / BLK)));
+      if (b0 >= nb) break; let lo = 0, hi = 0; for (let b = b0; b < b1; b++) { if (clip.mn[b] < lo) lo = clip.mn[b]; if (clip.mx[b] > hi) hi = clip.mx[b]; }
+      const a = mid - hi * g * half, z = mid - lo * g * half; ctx.fillRect(L + px, a, 1, Math.max(1, z - a)); } }
+  // curves
+  const f0 = Math.max(0, Math.floor(v0 / FS) - 1), f1 = Math.ceil(v1 / FS) + 1, cx = f => x((f + 0.5) * FS);
+  const trace = (get, n) => { ctx.beginPath(); let on = false; const e = Math.min(f1, n); for (let f = f0; f < e; f++) { const X = cx(f), Y = y(get(f)); on ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); on = true; } return on; };
+  ctx.lineJoin = ctx.lineCap = 'round';
+  const nS = speechFrames(), nT = turnFrames();
+  if (showHz) { ctx.lineWidth = 1.25; ctx.strokeStyle = C('s2'); [[1, .5], [2, .36], [3, .24]].forEach(([k, a]) => { ctx.globalAlpha = a; if (trace(f => turnAt(f, k), nT)) ctx.stroke(); }); ctx.globalAlpha = 1; }
+  if (trace(speechAt, nS)) {
+    ctx.lineWidth = 2; ctx.strokeStyle = C('s1'); ctx.stroke();
+    ctx.lineTo(cx(Math.min(f1, nS) - 1), y(0)); ctx.lineTo(cx(f0), y(0)); ctx.closePath(); ctx.globalAlpha = .1; ctx.fillStyle = C('s1'); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  if (trace(f => turnAt(f), nT)) { ctx.lineWidth = 2; ctx.strokeStyle = C('s2'); ctx.stroke(); }
+  // turn rail
+  const sg = segment(), rail = [...sg.turns]; if (sg.open) rail.push({ start: sg.open.start, end: nS, open: true, kept: true });
+  // pre-roll can make a turn start before the previous one ends: overlapping turns take a second lane
+  let lastEnd = -1, lane = 0; for (const s of rail) { lane = s.start < lastEnd ? 1 - lane : 0; s.lane = lane; lastEnd = Math.max(lastEnd, s.end); }
+  const two = rail.some(s => s.lane), segH = two ? 15 : 22; ctx.font = (two ? 11 : 12) + 'px Archivo, system-ui, sans-serif';
+  for (const s of rail) {
+    const a = Math.max(L, x(s.start * FS)), b = Math.min(W - Rp, x(Math.min(s.end, clip.frames) * FS)); if (b <= a) continue;
+    const sy = segY + s.lane * (segH + 3);
+    ctx.beginPath(); ctx.roundRect(a + 1, sy, Math.max(2, b - a - 2), segH, 4);
+    if (s.kept) { ctx.fillStyle = C('seg'); ctx.globalAlpha = s.open ? .45 : 1; ctx.fill(); ctx.globalAlpha = 1; } else { ctx.lineWidth = 1.5; ctx.strokeStyle = C('mute'); ctx.stroke(); }
+    const lab = s.open ? 'open' : s.kept ? (b - a > 150 ? REASON[s.reason] : b - a > 56 ? fmt((s.end - s.start) * FS, 1) : '') : (b - a > 70 ? 'dropped' : '');
+    if (lab) { ctx.fillStyle = s.kept && !s.open ? C('segtx') : C('ink'); ctx.textAlign = 'left'; ctx.fillText(lab, a + 8, sy + segH / 2 + 1); }
+  }
+  // playhead and hover
+  const ph = clip.live ? nS * FS : playhead();
+  ctx.fillStyle = C('ink'); ctx.fillRect(Math.round(x(ph)) - 1, segY - 4, 2, wBot - segY + 4);
+  if (hover != null) {
+    const f = Math.floor(hover / FS), X = x(hover); ctx.fillStyle = C('mute'); ctx.fillRect(Math.round(X), top, 1, wBot - top);
+    for (const [v, c] of [[speechAt(f), 's1'], [turnAt(f), 's2']]) if (!isNaN(v)) { ctx.beginPath(); ctx.arc(cx(f), y(v), 5, 0, 7); ctx.fillStyle = C('bg'); ctx.fill(); ctx.beginPath(); ctx.arc(cx(f), y(v), 4, 0, 7); ctx.fillStyle = C(c); ctx.fill(); }
+  }
+  ctx.restore();
+  readout();
+}
+const ro = new ResizeObserver(() => draw()); ro.observe(fig);
+const mo = new MutationObserver(() => draw()); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draw());
+
+function readout() {
+  const t = hover != null ? hover : clip.live ? Math.max(0, speechFrames() - 1) * FS : playhead(), f = Math.floor(t / FS);
+  $('#tlabel').textContent = hover != null ? 'Cursor' : clip.live ? 'Live, latest judged frame' : 'Playhead';
+  $('#rt').textContent = fmt(t); const s = speechAt(f), u = turnAt(f);
+  $('#rs').textContent = isNaN(s) ? '–' : s.toFixed(2); $('#ru').textContent = isNaN(u) ? '–' : u.toFixed(2);
+  const tip = $('#tip');
+  if (hover == null || !geo) { tip.hidden = true; return; }
+  tip.replaceChildren(); const line = (txt, c) => { const d = document.createElement('div'); if (c) { const i = document.createElement('i'); i.style.background = `var(--${c})`; d.append(i); } d.append(txt); tip.append(d); };
+  line(fmt(t)); line(`Speech ${isNaN(s) ? '–' : s.toFixed(3)}`, 's1'); line(`End of turn ${isNaN(u) ? '–' : u.toFixed(3)}`, 's2');
+  if (showHz && !isNaN(u)) line(`+200 ms ${turnAt(f, 1).toFixed(2)} · +400 ${turnAt(f, 2).toFixed(2)} · +800 ${turnAt(f, 3).toFixed(2)}`);
+  tip.hidden = false; const X = geo.x(t), w = tip.offsetWidth;
+  tip.style.left = (X + 14 + w > fig.clientWidth ? X - 14 - w : X + 14) + 'px'; tip.style.top = (geo.top + 6) + 'px';
+}
+
+function updateAll() {
+  draw(); setButtons();
+  const sg = segment(), body = $('#turns'); body.replaceChildren();
+  const kept = sg.turns.filter(t => t.kept).length;
+  $('#turnsh').textContent = sg.turns.length ? `Turns: ${kept} kept${sg.turns.length > kept ? `, ${sg.turns.length - kept} dropped` : ''}` : 'Turns';
+  if (!sg.turns.length) { const tr = body.insertRow(), td = tr.insertCell(); td.colSpan = 6; td.className = 'empty'; td.textContent = clip.done ? 'No speech crossed the threshold in this clip.' : 'Turns appear here as the clip is analysed.'; }
+  sg.turns.forEach((t, i) => {
+    const tr = body.insertRow(); tr.tabIndex = 0; tr.title = 'Jump here';
+    const cells = [String(i + 1), fmt(t.start * FS), fmt(Math.min(t.end, clip.frames) * FS), `${(t.sms / 1000).toFixed(2)} s`, REASON[t.reason]];
+    cells.forEach((v, j) => { const td = tr.insertCell(); td.textContent = v; if (j && j < 4) td.className = 'n'; });
+    const td = tr.insertCell(), p = document.createElement('span'); p.className = 'pill' + (t.kept ? ' k' : ''); p.textContent = t.kept ? 'kept' : 'dropped'; td.append(p);
+    const go = () => { if (zoom !== 'fit') viewStart = t.start * FS - 0.5; seek(t.start * FS); };
+    tr.onclick = go; tr.onkeydown = e => { if (e.key === 'Enter') go(); };
+  });
+  $('#stats').textContent = !clip.len ? 'No clip yet.' : `${clip.name} · ${fmt(dur(), 1)} · ${clip.frames} frames` + (perf ? ` · ${perf.ms.toFixed(1)} ms per frame, ${perf.rt.toFixed(1)}× real time` : '');
+}
+function setButtons() {
+  $('#play').disabled = !clip.done || !clip.len; $('#play').textContent = playing ? '❚❚ Pause' : '▶ Play'; $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  $('#copy').disabled = !clip.done; const m = $('#mic'); m.classList.toggle('on', !!live); m.textContent = live ? '■ Stop mic' : '● Live mic';
+}
+
+// ---------- events ----------
+$('#play').onclick = () => playing ? stopPlay() : play();
+$('#sample').onclick = () => useSample().catch(e => { $('#stats').textContent = `The sample clip could not load: ${e.message || e}`; });
+$('#file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('#openbtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#file').click(); } };
+$('#mic').onclick = () => live ? stopLive(false).then(setButtons) : startLive();
+$('#zoom').onchange = e => { zoom = e.target.value; viewStart = playhead() - (zoom === 'fit' ? 0 : +zoom * 0.15); draw(); };
+$('#hz').onchange = e => { showHz = e.target.checked; $('#hzkey').hidden = !showHz; draw(); };
+for (const [id, key, f] of [['ps', 'speech', v => v.toFixed(2)], ['pt', 'turn', v => v.toFixed(2)], ['pm', 'maxSilence', v => (v / 1000).toFixed(1) + ' s']]) {
+  const el = $('#' + id); el.oninput = () => { policy[key] = +el.value; $('#' + id + 'o').textContent = f(+el.value); if (clip.done) updateAll(); else draw(); };
+}
+$('#copy').onclick = async () => {
+  const rows = ['frame,time_s,p_speech,p_end_of_turn,p_turn_200ms,p_turn_400ms,p_turn_800ms'];
+  for (let f = 0; f < clip.frames; f++) rows.push([f, (f * FS).toFixed(2), speechAt(f).toFixed(4), ...[0, 1, 2, 3].map(k => turnAt(f, k).toFixed(4))].join(','));
+  try { await navigator.clipboard.writeText(rows.join('\n')); $('#note').textContent = `Copied ${clip.frames} rows.`; }
+  catch { $('#note').textContent = 'The browser refused clipboard access.'; }
+};
+const tAt = e => { const r = cv.getBoundingClientRect(); return geo ? geo.v0 + (e.clientX - r.left - geo.L) / geo.pw * (geo.v1 - geo.v0) : 0; };
+let drag = null;
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, vs: viewStart, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (drag && Math.abs(e.clientX - drag.x) > 4 && zoom !== 'fit' && !clip.live) { drag.moved = true; viewStart = drag.vs - (e.clientX - drag.x) / geo.pw * (geo.v1 - geo.v0); }
+  const t = tAt(e); hover = clip.len && t >= geo.v0 && t <= geo.v1 && t <= dur() ? t : null; draw();
+});
+cv.addEventListener('pointerup', e => { if (drag && !drag.moved && clip.done) seek(tAt(e)); drag = null; });
+cv.addEventListener('pointerleave', () => { hover = null; draw(); });
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,select,button,label,tr')) return;
+  if (e.key === ' ') { e.preventDefault(); playing ? stopPlay() : play(); }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); seek(playhead() + (e.key === 'ArrowRight' ? 1 : -1)); }
+});
+addEventListener('dragover', e => { e.preventDefault(); fig.classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) fig.classList.remove('drop'); });
+addEventListener('drop', e => { e.preventDefault(); fig.classList.remove('drop'); openFile(e.dataTransfer.files[0]); });
+
+draw(); boot();
+}
+</script>
+</body>
+</html>

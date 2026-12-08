@@ -1,0 +1,26 @@
+read-aloud-sava: a browser build of Inworld SAVA
+
+This repository redistributes the Inworld SAVA model weights
+(https://huggingface.co/inworld/sava, Apache-2.0) in a converted form:
+the released bf16 safetensors were exported with the SAVA reference code
+(https://github.com/inworld-ai/sava) to a one-frame ONNX streaming step, the
+weights were split into three parts and base64-encoded, and the page widens
+them back to fp32. Values are unchanged. docs/sample-speech.wav is SAVA's test
+fixture tests/fixtures/speech.wav, unmodified. The NOTICE of Inworld SAVA
+follows.
+
+--------------------------------------------------------------------------
+
+Inworld SAVA
+Copyright 2026 Inworld AI
+
+The model weights were trained on Inworld first-party data, including data
+purchased from vendors under private terms, and on these third-party datasets:
+
+- pipecat smart-turn data v3.2, train split: CC BY 4.0,
+  https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train
+- VoxConverse, dev split: CC BY 4.0, https://github.com/joonson/voxconverse
+- VocalSound: CC BY-SA 4.0, https://github.com/YuanGongND/vocalsound
+- Tatoeba (CC BY 2.0 FR, https://tatoeba.org), FineWeb-2 (ODC-BY 1.0,
+  https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) and C4 (ODC-BY 1.0,
+  https://huggingface.co/datasets/allenai/c4), as text for synthetic speech
